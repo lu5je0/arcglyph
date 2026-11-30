@@ -1,7 +1,7 @@
 {
   description = "ArcGlyph mouse gestures for Wayland";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/release-26.11";
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.zst";
 
   outputs =
     { nixpkgs, ... }:
