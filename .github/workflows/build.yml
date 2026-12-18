@@ -1,80 +1,69 @@
-name: Build
+name: Release
 
 on:
   push:
-    branches: [master]
-    tags: ["v*"]
-  pull_request:
-    branches: [master]
-  workflow_dispatch:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
-permissions:
-  contents: write
-
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check version tag
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected v$version from Cargo.toml, got $GITHUB_REF_NAME"
+            exit 1
+          fi
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libdbus-1-dev \
-            libudev-dev \
-            libwayland-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libx11-dev \
-            libxcb1-dev \
-            libxkbcommon-x11-dev \
-            libxkbcommon-dev \
-            pkg-config
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Build release binary
-        run: cargo build --release --locked
-
-      - name: Install cargo-deb
-        run: cargo install cargo-deb --locked
-
+            libdbus-1-dev libudev-dev libwayland-dev libfontconfig1-dev libfreetype6-dev \
+            libx11-dev libxcb1-dev libxkbcommon-x11-dev libxkbcommon-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
       - name: Build .deb package
-        run: cargo deb --no-build
-
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build
       - name: Collect artifacts
         run: |
           mkdir -p dist
-          cp target/release/arcglyph dist/arcglyph
-          cp target/debian/*.deb dist/
-
-      - name: Upload standalone binary
-        uses: actions/upload-artifact@v4
+          cp target/release/arcglyph target/debian/*.deb dist/
+      - uses: actions/upload-artifact@v6
         with:
-          name: arcglyph-binary
-          path: dist/arcglyph
+          name: arcglyph-linux
+          path: dist/
+          if-no-files-found: error
 
-      - name: Upload deb package
-        uses: actions/upload-artifact@v4
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
         with:
-          name: arcglyph-deb
-          path: dist/*.deb
-
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          generate_release_notes: true
-          files: |
-            dist/arcglyph
-            dist/*.deb
+          merge-multiple: true
+          path: dist
+      - name: Publish release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(arcglyph *.deb)
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "${files[@]}" SHA256SUMS
