@@ -37,6 +37,13 @@ Build with `nix build github:lu5je0/arcglyph`, or install in your Nix profile
 with `nix profile add github:lu5je0/arcglyph`. On Linux distributions other than
 NixOS, configure device access with `./setup-perms.sh` from this repository.
 
+On x86_64 Linux with glibc 2.43 or newer, Nix downloads the pinned GitHub
+Release binary and verifies its SHA-256. Other Linux targets build from
+source. Use `nix build .#source` to build the checkout explicitly.
+
+For local development, `nix develop -c cargo build --locked` keeps incremental
+artifacts in `target/debug`. Run `nix develop -c cargo test --locked` to test.
+
 On NixOS, add ArcGlyph to your system flake's inputs:
 
 ```nix
