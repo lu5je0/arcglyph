@@ -60,10 +60,10 @@ let
     buildInputs = libraries;
   };
   binary = {
-    version = "0.9.0";
+    version = "0.9.1";
     src = fetchurl {
       url = "https://github.com/lu5je0/arcglyph/releases/download/v${binary.version}/arcglyph";
-      hash = "sha256-tq24YqofUaroZ9k5OEaJo93j8K9oY38ghozreqBbBkw=";
+      hash = "sha256-YjEIGG7POEHXACMtjbagl24uRCKUJS6JK5SX7itI6nQ=";
     };
     doInstallCheck = true;
     installCheckPhase = ''
