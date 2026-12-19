@@ -6,6 +6,10 @@ Use gestures across applications or set up app-specific bindings.
 Hold the **right mouse button**, draw a gesture, then release. ArcGlyph shows
 the trail as you draw and sends the matching shortcut to the focused app.
 
+![ArcGlyph preferences showing browser gestures and the New tab gesture editor](assets/screenshots/gesture-groups.png)
+
+[简体中文界面](assets/screenshots/gesture-groups-zh.png) · [Set up a gesture](#set-up-a-gesture)
+
 ![ArcGlyph mouse gestures for Back and Forward in a Chrome Guest window on GNOME Wayland](assets/screenshots/chrome-gestures.gif)
 
 *In Chrome Guest mode on GNOME Wayland, drag left to go back and right to go forward.*
@@ -17,7 +21,7 @@ the trail as you draw and sends the matching shortcut to the focused app.
 ## Quick start
 
 Run `arcglyph` if you already have it installed. To build from this repository,
-install the Rust toolchain and your distribution's development packages for
+install Rust 1.100 or newer and your distribution's development packages for
 D-Bus, Wayland, libxkbcommon (including X11 support), X11/XCB, Fontconfig,
 FreeType, and udev, along with `pkg-config`. The preferences interface
 uses [GPUI Kit](https://gpui-kit.com).
@@ -97,18 +101,19 @@ KDE Plasma uses KWin's scripting API for window detection.
 
 ## Set up a gesture
 
-![ArcGlyph preferences showing browser gestures and the New tab gesture editor](assets/screenshots/gesture-groups.png)
-
-1. **Choose or create a group.** Click **+** next to **Groups** to add one. Use
-   **Manage** to rename it or associate apps. You can type an app ID or use
+1. **Choose or create a group.** Click **+** next to **Gesture groups** to add
+   one. Click the app list below the group name to rename the group or change
+   its associated apps. You can type an app ID or use
    **Pick window**, then click the target window. On GNOME you have eight seconds
    to pick a window. A group with an empty app list applies to all apps.
 2. **Choose or add a gesture.** Select a row to edit it in the details pane, or
-   click **Add gesture**. Click **Draw gesture**, hold the **left mouse button** in
+   click **Add gesture**. Click **Redraw**, hold the **left mouse button** in
    the drawing area, and release when finished. Use **Directions** to edit the
-   sequence one direction at a time.
+   sequence one direction at a time. Click the play icon to preview the stroke
+   without sending the shortcut.
 3. **Assign a shortcut.** Click **Record** and press the shortcut you want the
-   gesture to send. Enter a description so you can recognize it in the list.
+   gesture to send. You can also click the keycaps to edit the key names.
+   Enter an **Action name** so you can recognize the gesture in the list.
 4. **Save and try it.** Click **Save config**, focus one of the associated apps,
    and draw the gesture with the **right mouse button**. For example, draw ↗
    followed by ↘ to open a new tab if the shortcut is set to **Ctrl+T**.
@@ -121,6 +126,8 @@ the whole group.
 ## App settings
 
 ![ArcGlyph app settings showing the global switch, login and tray options, and Quit ArcGlyph](assets/screenshots/app-settings.png)
+
+[简体中文设置页](assets/screenshots/app-settings-zh.png)
 
 - **Global gesture switch** pauses recognition across all groups and preserves
   their individual settings.

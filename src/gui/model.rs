@@ -33,7 +33,7 @@ pub enum Action {
     Directions,
     Cancel,
     Record,
-    ToggleGesture,
+    ToggleGesture(usize),
     Save,
     Pick,
     FixPermissions,
@@ -229,8 +229,13 @@ impl Model {
                     self.dirty = true;
                 }
             }
-            Action::ToggleGesture => {
-                if let Some(gesture) = self.current_gesture_mut() {
+            Action::ToggleGesture(index) => {
+                if let Some(gesture) = self
+                    .cfg
+                    .groups
+                    .get_mut(self.group)
+                    .and_then(|group| group.gestures.get_mut(index))
+                {
                     gesture.enabled = !gesture.enabled;
                     self.dirty = true;
                 }
@@ -264,6 +269,17 @@ pub fn split_keys(value: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggling_a_row_preserves_the_current_editor() {
+        let mut model = Model::new(crate::config::default_config());
+        model.select_gesture(1);
+        model.apply(Action::ToggleGesture(0));
+        assert!(model.dirty);
+        assert!(!model.current_group().unwrap().gestures[0].enabled);
+        assert_eq!(model.gesture, 1);
+        assert!(model.current_gesture().unwrap().enabled);
+    }
 
     #[test]
     fn adding_a_group_opens_its_editor() {

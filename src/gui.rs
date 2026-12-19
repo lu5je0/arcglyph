@@ -6,7 +6,7 @@ use crate::gesture::GestureState;
 use crate::i18n::{t, Lang, S};
 use gpui::{
     canvas, div, fill, point, prelude::*, px, rgb, size, AnyElement, AnyWindowHandle, Bounds,
-    Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Subscription, Window, WindowBounds,
     WindowDecorations, WindowOptions,
 };
@@ -15,16 +15,17 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt, PopupMenuItem},
     switch::Switch,
-    Theme, ThemeMode, TitleBar,
+    Icon, Sizable, Theme, ThemeMode, TitleBar,
 };
 use gpui_kit as gpui;
+use gpui_kit::assets::IconName;
 use gpui_kit::component as gpui_component;
 use model::{Action, Model, Page};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::OnceLock,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 static TRAY_CHANNEL: OnceLock<async_channel::Sender<ExternalMsg>> = OnceLock::new();
@@ -50,22 +51,35 @@ pub fn run() -> anyhow::Result<()> {
     let _ = TRAY_CHANNEL.set(sender);
     gpui_kit::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Light, None, cx);
             Theme::update(cx, |theme| {
                 theme.font_family = "Noto Sans CJK SC".into();
-                theme.font_size = px(13.);
-                theme.primary = rgb(ACCENT).into();
-                theme.button_primary = rgb(ACCENT).into();
-                theme.button_primary_hover = rgb(0x1b6354).into();
-                theme.primary_active = rgb(0x185546).into();
-                theme.primary_hover = rgb(0x1b6354).into();
-                theme.ring = rgb(ACCENT).into();
-                theme.radius = px(8.);
+                theme.font_size = px(14.);
+                theme.foreground = rgb(INK).into();
+                theme.background = rgb(WHITE).into();
+                theme.primary = rgb(PRIMARY).into();
+                theme.button_primary = rgb(PRIMARY).into();
+                theme.button_primary_hover = rgb(ACCENT).into();
+                theme.button_primary_active = rgb(0x4938bd).into();
+                theme.primary_hover = rgb(ACCENT).into();
+                theme.primary_active = rgb(0x4938bd).into();
+                theme.button = rgb(SOFT).into();
+                theme.button_hover = rgb(SELECTED).into();
+                theme.button_foreground = rgb(INK).into();
+                theme.border = rgb(OUTLINE).into();
+                theme.input = rgb(OUTLINE).into();
+                theme.switch = rgb(0xc1c2cd).into();
+                theme.switch_thumb = rgb(WHITE).into();
+                theme.ring = rgb(PRIMARY).into();
+                theme.radius = px(7.);
             });
-            if let Some(path) = std::env::var_os("ARCGLYPH_FONT") {
+            for path in ["ARCGLYPH_FONT", "ARCGLYPH_FONT_BOLD"]
+                .into_iter()
+                .filter_map(std::env::var_os)
+            {
                 if let Ok(bytes) = std::fs::read(path) {
                     let _ = cx.text_system().add_fonts(vec![bytes.into()]);
                 }
@@ -76,55 +90,57 @@ pub fn run() -> anyhow::Result<()> {
             cx.spawn(async move |cx| {
                 let mut handle: Option<AnyWindowHandle> = None;
                 while let Ok(message) = receiver.recv().await {
-                    let model = model.clone();
-                    let _ =
-                        cx.update(|cx| match message {
-                            ExternalMsg::Quit => cx.quit(),
-                            ExternalMsg::Show => {
-                                if let Some(existing) = handle {
-                                    if existing
-                                        .update(cx, |_, window, _| window.activate_window())
-                                        .is_ok()
-                                    {
-                                        return;
-                                    }
-                                }
-                                {
-                                    let mut state = model.borrow_mut();
-                                    if !state.dirty {
-                                        if let Ok(cfg) = config::load_raw() {
-                                            state.cfg = cfg;
-                                            state.group = state
-                                                .group
-                                                .min(state.cfg.groups.len().saturating_sub(1));
-                                            let count = state
-                                                .current_group()
-                                                .map_or(0, |group| group.gestures.len());
-                                            let index = state.gesture.min(count.saturating_sub(1));
-                                            state.select_gesture(index);
-                                        }
-                                    }
-                                    state.drawing = false;
-                                    state.recording = false;
-                                }
-                                match gpui_kit::open_window(
-                                    WindowOptions {
-                                        window_bounds: Some(WindowBounds::Windowed(
-                                            Bounds::centered(None, size(px(1120.), px(720.)), cx),
-                                        )),
-                                        window_min_size: Some(size(px(820.), px(520.))),
-                                        app_id: Some("arcglyph".into()),
-                                        window_decorations: Some(WindowDecorations::Client),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                    |window, cx| cx.new(|cx| Preferences::new(model, window, cx)),
-                                ) {
-                                    Ok((window, _view)) => handle = Some(window),
-                                    Err(error) => eprintln!("arcglyph preferences: {error:#}"),
-                                }
+                    if matches!(message, ExternalMsg::Quit) {
+                        cx.update(|cx| cx.quit());
+                        break;
+                    }
+                    if let Some(existing) = handle {
+                        if existing
+                            .update(cx, |_, window, _| window.activate_window())
+                            .is_ok()
+                        {
+                            continue;
+                        }
+                    }
+                    {
+                        let mut state = model.borrow_mut();
+                        if !state.dirty {
+                            if let Ok(cfg) = config::load_raw() {
+                                state.cfg = cfg;
+                                state.group =
+                                    state.group.min(state.cfg.groups.len().saturating_sub(1));
+                                let count = state
+                                    .current_group()
+                                    .map_or(0, |group| group.gestures.len());
+                                let index = state.gesture.min(count.saturating_sub(1));
+                                state.select_gesture(index);
                             }
-                        });
+                        }
+                        state.drawing = false;
+                        state.recording = false;
+                    }
+                    let model = model.clone();
+                    let opening = cx.update(|cx| {
+                        gpui_kit::open_window(
+                            WindowOptions {
+                                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                                    None,
+                                    size(px(1120.), px(720.)),
+                                    cx,
+                                ))),
+                                window_min_size: Some(size(px(820.), px(520.))),
+                                app_id: Some("arcglyph".into()),
+                                window_decorations: Some(WindowDecorations::Client),
+                                ..Default::default()
+                            },
+                            cx,
+                            move |window, cx| cx.new(|cx| Preferences::new(model, window, cx)),
+                        )
+                    });
+                    match opening.await {
+                        Ok((window, _view)) => handle = Some(window),
+                        Err(error) => eprintln!("arcglyph preferences: {error:#}"),
+                    }
                 }
             })
             .detach();
@@ -132,13 +148,25 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-const INK: u32 = 0x213833;
-const MUTED: u32 = 0x75847e;
-const ACCENT: u32 = 0x247766;
-const BORDER: u32 = 0xe0e9e5;
-const SOFT: u32 = 0xf3f7f5;
-const SELECTED: u32 = 0xe3f0e9;
-const BACKGROUND: u32 = 0xf9fbfa;
+const LOGO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+    <path d="M6 23 14 9q1-2 2 0l5 9 5-7m-6 1 6-1 1 6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="6" cy="23" r="2.1" fill="white"/>
+</svg>"##;
+
+const WHITE: u32 = 0xffffff;
+const INK: u32 = 0x1c1d24;
+const SUB: u32 = 0x535666;
+const MUTED: u32 = 0x6e7081;
+const ACCENT: u32 = 0x5e4bda;
+const TRACK: u32 = 0x7864ef;
+const PRIMARY: u32 = 0x6955e9;
+const BORDER: u32 = 0xe7e7ee;
+const OUTLINE: u32 = 0xdcdde5;
+const SOFT: u32 = 0xf7f7fb;
+const SELECTED: u32 = 0xedeaff;
+const SIDEBAR: u32 = 0xf5f5f8;
+const PANEL: u32 = 0xfcfcfd;
+const GRID: u32 = 0xf7f7fd;
 
 #[derive(Clone, Copy)]
 enum Field {
@@ -164,6 +192,9 @@ struct Preferences {
     fixing: bool,
     fixed: bool,
     login: bool,
+    replay: Option<Instant>,
+    editing_keys: bool,
+    list_scroll: gpui::ScrollHandle,
     stroke: Vec<Point<Pixels>>,
     gesture_state: GestureState,
     drawing_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -186,6 +217,13 @@ impl Preferences {
                 input,
                 window,
                 move |this, input, event, window, cx| match event {
+                    InputEvent::Blur if matches!(field, Field::Keys) => {
+                        this.editing_keys = false;
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } if matches!(field, Field::Keys) => {
+                        this.focus.focus(window, cx);
+                    }
                     InputEvent::Change => this.edit(field, input.read(cx).value().to_string(), cx),
                     InputEvent::PressEnter { .. } if matches!(field, Field::App) => {
                         this.dispatch(Action::AttachApp, window, cx)
@@ -212,6 +250,9 @@ impl Preferences {
             fixing: false,
             fixed: false,
             login: crate::autostart::is_enabled(),
+            replay: None,
+            editing_keys: false,
+            list_scroll: gpui::ScrollHandle::new(),
             stroke: vec![],
             gesture_state: GestureState::new(),
             drawing_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -373,7 +414,19 @@ impl Preferences {
             self.stroke.clear();
             self.gesture_state = GestureState::new();
         }
+        self.replay = None;
+        if self.editing_keys {
+            self.editing_keys = false;
+            self.focus.focus(window, cx);
+        }
+        let reveal = matches!(
+            action,
+            Action::AddGesture | Action::SelectGroup(_) | Action::RemoveGesture
+        );
         self.model.borrow_mut().apply(action);
+        if reveal {
+            self.list_scroll.scroll_to_item(self.model.borrow().gesture);
+        }
         self.sync_inputs(window, cx);
         cx.notify();
     }
@@ -532,10 +585,10 @@ impl Preferences {
     ) -> AnyElement {
         Button::new(id.into())
             .label(label.into())
-            .h(px(32.))
+            .h(px(35.))
             .px(px(12.))
             .rounded(px(7.))
-            .text_size(px(12.))
+            .text_size(px(13.))
             .when(primary, |button| button.primary())
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(action.clone(), window, cx);
@@ -565,13 +618,14 @@ impl Preferences {
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(rgb(MUTED))
                             .child(detail),
                     ),
             )
             .child(
                 Switch::new(id)
+                    .color(rgb(TRACK))
                     .checked(enabled)
                     .accessibility_label(title)
                     .on_change(cx.listener(move |this, _, window, cx| {
@@ -581,7 +635,7 @@ impl Preferences {
             .into_any_element()
     }
 
-    fn sidebar(&self, state: &Model, cx: &Context<Self>) -> AnyElement {
+    fn sidebar(&self, state: &Model, compact: bool, cx: &Context<Self>) -> AnyElement {
         let lang = state.lang();
         let mut groups = div()
             .id("group-scroll")
@@ -590,68 +644,32 @@ impl Preferences {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(6.));
+            .gap(px(4.));
         for (index, group) in state.cfg.groups.iter().enumerate() {
             let selected = state.page == Page::Groups && state.group == index;
-            let subtitle = if group.apps.is_empty() {
-                t(lang, S::AppliesAll).to_string()
-            } else {
-                format!("{} {}", group.apps.len(), t(lang, S::LinkedCount))
-            };
             let owner = cx.entity().downgrade();
-            let item = div()
+            let item = nav_item(selected)
                 .id(("group", index))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .p(px(11.))
-                .rounded(px(9.))
-                .cursor_pointer()
-                .bg(rgb(if selected { SELECTED } else { 0xf0f5f2 }))
-                .hover(|style| style.bg(rgb(SELECTED)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.dispatch(Action::SelectGroup(index), window, cx)
                 }))
-                .child(div().size(px(7.)).rounded_full().bg(rgb(if group.enabled {
-                    ACCENT
-                } else {
-                    MUTED
-                })))
+                .child(icon(group_icon(group), 18.))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(if selected { ACCENT } else { INK }))
-                                .child(group.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.))
-                                .text_color(rgb(MUTED))
-                                .truncate()
-                                .child(subtitle),
-                        ),
+                        .truncate()
+                        .child(group.name.clone()),
                 )
                 .child(
-                    Button::new(("delete-group", index))
-                        .label("×")
-                        .ghost()
-                        .h(px(24.))
-                        .w(px(24.))
-                        .p_0()
-                        .text_size(px(16.))
-                        .text_color(rgb(MUTED))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.dispatch(Action::RemoveGroup(index), window, cx);
-                        })),
+                    div()
+                        .text_size(px(13.))
+                        .when(!group.enabled, |d| d.text_color(rgb(MUTED)))
+                        .child(if group.enabled {
+                            group.gestures.len().to_string()
+                        } else {
+                            "Ⅱ".into()
+                        }),
                 )
                 .context_menu(move |menu, _, _| {
                     let copy = owner.clone();
@@ -665,271 +683,197 @@ impl Preferences {
                     ))
                     .separator()
                     .item(
-                        PopupMenuItem::new(t(lang, S::Delete)).on_click(move |_, window, cx| {
-                            let _ = remove.update(cx, |this, cx| {
-                                this.dispatch(Action::RemoveGroup(index), window, cx)
-                            });
-                        }),
+                        PopupMenuItem::new(t(lang, S::DeleteGroup)).on_click(
+                            move |_, window, cx| {
+                                let _ = remove.update(cx, |this, cx| {
+                                    this.dispatch(Action::RemoveGroup(index), window, cx)
+                                });
+                            },
+                        ),
                     )
                 });
             groups = groups.child(item);
         }
-
+        let settings = state.page == Page::Settings;
         div()
-            .w(px(208.))
+            .w(px(if compact { 172. } else { 202. }))
             .flex_shrink_0()
             .h_full()
-            .bg(rgb(0xf0f5f2))
+            .bg(rgb(SIDEBAR))
             .border_r_1()
             .border_color(rgb(BORDER))
-            .p(px(16.))
+            .px(px(12.))
+            .pt(px(22.))
+            .pb(px(16.))
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(10.))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(36.))
-                    .child(
-                        div()
-                            .size(px(30.))
-                            .rounded(px(9.))
-                            .bg(rgb(ACCENT))
-                            .text_color(rgb(0xffffff))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(21.))
-                            .child("↗"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(21.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("ArcGlyph"),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(self.nav(
-                        "nav-groups",
-                        "▱",
-                        t(lang, S::GestureGroups),
-                        Action::Groups,
-                        state.page == Page::Groups,
-                        cx,
-                    ))
-                    .child(self.nav(
-                        "nav-settings",
-                        "☷",
-                        t(lang, S::AppSettings),
-                        Action::Settings,
-                        state.page == Page::Settings,
-                        cx,
-                    )),
-            )
-            .child(div().h(px(1.)).bg(rgb(BORDER)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
+                row()
+                    .pl(px(12.))
+                    .pr(px(6.))
                     .justify_between()
+                    .child(caption(t(lang, S::GestureGroups)))
                     .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTED))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t(lang, S::Groups)),
-                    )
-                    .child(self.button("add-group", "+", Action::AddGroup, false, cx)),
+                        Button::new("add-group")
+                            .ghost()
+                            .icon(icon(IconName::Plus, 18.))
+                            .tooltip(t(lang, S::AddGroup))
+                            .accessibility_label(t(lang, S::AddGroup))
+                            .size(px(30.))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Action::AddGroup, window, cx)
+                            })),
+                    ),
             )
             .child(groups)
+            .child(divider())
             .child(
-                div()
-                    .id("global-state")
-                    .p(px(11.))
-                    .rounded(px(9.))
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(0xf8fbf9))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::Settings, window, cx)
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .child(
-                                div()
-                                    .size(px(7.))
-                                    .rounded_full()
-                                    .bg(rgb(if state.cfg.enabled { ACCENT } else { MUTED })),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(3.))
-                                    .child(
-                                        div().text_size(px(12.)).child(t(lang, S::GlobalGestures)),
-                                    )
-                                    .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(
-                                        t(
-                                            lang,
-                                            if state.cfg.enabled {
-                                                S::Running
-                                            } else {
-                                                S::Paused
-                                            },
-                                        ),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(8.))
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
-                            ),
-                    ),
+                nav_item(settings)
+                    .id("nav-settings")
+                    .child(icon(IconName::Settings, 18.))
+                    .child(t(lang, S::AppSettings))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(
+                            if settings {
+                                Action::Groups
+                            } else {
+                                Action::Settings
+                            },
+                            window,
+                            cx,
+                        )
+                    })),
             )
             .into_any_element()
     }
 
-    fn nav(
-        &self,
-        id: &'static str,
-        icon: &'static str,
-        label: &'static str,
-        action: Action,
-        selected: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .h(px(39.))
-            .px(px(11.))
-            .rounded(px(8.))
-            .cursor_pointer()
-            .bg(rgb(if selected { SELECTED } else { 0xf0f5f2 }))
-            .text_color(rgb(if selected { ACCENT } else { INK }))
-            .hover(|style| style.bg(rgb(SELECTED)))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.dispatch(action.clone(), window, cx)),
-            )
-            .child(div().w(px(16.)).text_size(px(17.)).child(icon))
-            .child(label)
-            .into_any_element()
-    }
-
-    fn group_page(&self, state: &Model, cx: &Context<Self>) -> AnyElement {
+    fn group_page(&self, state: &Model, compact: bool, cx: &Context<Self>) -> AnyElement {
         let lang = state.lang();
         let Some(group) = state.current_group() else {
             return div()
                 .flex_1()
                 .flex()
+                .flex_col()
+                .gap(px(16.))
                 .items_center()
                 .justify_center()
                 .text_color(rgb(MUTED))
                 .child(t(lang, S::SelectOrAddGroup))
+                .child(self.button(
+                    "new-group",
+                    t(lang, S::AddGroup),
+                    Action::AddGroup,
+                    true,
+                    cx,
+                ))
                 .into_any_element();
         };
+        if state.managing {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .p(px(26.))
+                .gap(px(20.))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(heading(t(lang, S::GestureGroups)))
+                        .child(self.button(
+                            "done",
+                            t(lang, S::Done),
+                            Action::ManageGroup,
+                            true,
+                            cx,
+                        )),
+                )
+                .child(self.group_editor(state, group, cx))
+                .into_any_element();
+        }
         let apps = if group.apps.is_empty() {
-            t(lang, S::AppliesAll).to_string()
+            t(lang, S::AppliesAll).to_owned()
         } else {
-            group.apps.join("   ·   ")
+            group
+                .apps
+                .iter()
+                .map(|app| match app.as_str() {
+                    "google-chrome" => "Chrome",
+                    "chromium" => "Chromium",
+                    "microsoft-edge" => "Edge",
+                    "firefox" => "Firefox",
+                    other => other,
+                })
+                .collect::<Vec<_>>()
+                .join("  ·  ")
         };
+        let header = row()
+            .h(px(if compact { 88. } else { 108. }))
+            .flex_shrink_0()
+            .px(px(if compact { 2. } else { 6. }))
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.))
+                    .child(
+                        row().gap(px(14.)).child(heading(group.name.clone())).child(
+                            Switch::new("enable-group")
+                                .small()
+                                .color(rgb(TRACK))
+                                .checked(group.enabled)
+                                .accessibility_label(t(lang, S::EnableGroup))
+                                .on_change(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(Action::ToggleGroup, window, cx)
+                                })),
+                        ),
+                    )
+                    .child(
+                        row()
+                            .id("manage-group")
+                            .gap(px(7.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .text_color(rgb(MUTED))
+                            .hover(|s| s.text_color(rgb(ACCENT)))
+                            .child(icon(IconName::Link, 14.))
+                            .child(div().min_w_0().truncate().child(apps))
+                            .child(icon(IconName::ChevronRight, 14.))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch(Action::ManageGroup, window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                Button::new("add-gesture")
+                    .icon(icon(IconName::Plus, 16.))
+                    .label(t(lang, S::AddGesture))
+                    .h(px(35.))
+                    .text_size(px(13.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Action::AddGesture, window, cx)
+                    })),
+            );
+        let list = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .px(px(if compact { 10. } else { 18. }))
+            .child(header)
+            .child(self.gesture_list(state, group, compact, cx));
         div()
             .flex_1()
             .min_h_0()
             .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.))
-                            .child(
-                                div()
-                                    .text_size(px(30.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(group.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(MUTED))
-                                    .child(t(lang, S::GroupScope)),
-                            ),
-                    )
-                    .child(card().w(px(208.)).p(px(12.)).child(self.toggle(
-                        "enable-group",
-                        t(lang, S::EnableGroup),
-                        t(lang, S::GroupOnly),
-                        group.enabled,
-                        Action::ToggleGroup,
-                        cx,
-                    ))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTED))
-                            .child(t(lang, S::AssociatedApps)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .truncate()
-                            .child(apps),
-                    )
-                    .child(self.button(
-                        "manage-group",
-                        t(
-                            lang,
-                            if state.managing {
-                                S::Done
-                            } else {
-                                S::ManageGroup
-                            },
-                        ),
-                        Action::ManageGroup,
-                        false,
-                        cx,
-                    )),
-            )
-            .child(divider())
-            .child(if state.managing {
-                self.group_editor(state, group, cx)
-            } else {
-                self.workspace(state, group, cx)
+            .child(list)
+            .when(state.current_gesture().is_some(), |d| {
+                d.child(self.inspector(state, compact, cx))
             })
             .into_any_element()
     }
@@ -984,7 +928,7 @@ impl Preferences {
                                     .flex_col()
                                     .gap(px(7.))
                                     .child(caption(t(lang, S::GroupName)))
-                                    .child(Input::new(&self.group_input).h(px(34.))),
+                                    .child(Input::new(&self.group_input).large()),
                             )
                             .child(self.button(
                                 "copy-group",
@@ -1005,7 +949,7 @@ impl Preferences {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&self.app_input).h(px(34.))),
+                                    .child(Input::new(&self.app_input).large()),
                             )
                             .child(self.button(
                                 "attach-app",
@@ -1033,135 +977,125 @@ impl Preferences {
             .into_any_element()
     }
 
-    fn workspace(&self, state: &Model, group: &GroupCfg, cx: &Context<Self>) -> AnyElement {
+    fn gesture_list(
+        &self,
+        state: &Model,
+        group: &GroupCfg,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let lang = state.lang();
+        let pattern_width = px(if compact { 54. } else { 76. });
+        let keys_width = px(if compact { 116. } else { 150. });
+        let toggle_width = px(if compact { 44. } else { 50. });
+        let padding = px(if compact { 6. } else { 14. });
+        let header = row()
+            .h(px(36.))
+            .flex_shrink_0()
+            .px(padding)
+            .mb(px(3.))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .text_size(px(12.))
+            .text_color(rgb(MUTED))
+            .child(div().w(pattern_width).child(t(lang, S::Gestures)))
+            .child(div().flex_1().child(t(lang, S::Action)))
+            .child(div().w(keys_width).child(t(lang, S::Shortcut)))
+            .child(
+                div()
+                    .w(toggle_width)
+                    .text_center()
+                    .child(t(lang, S::Enabled)),
+            );
         let mut rows = div()
             .id("gesture-list")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
             .flex()
-            .flex_col()
-            .gap(px(6.));
+            .flex_col();
         for (index, gesture) in group.gestures.iter().enumerate() {
             let selected = state.gesture == index;
+            let label = gesture
+                .label
+                .clone()
+                .unwrap_or_else(|| t(lang, S::Unnamed).into());
+            let points = pattern_points(&gesture.pattern);
+            let color = if selected { ACCENT } else { SUB };
+            let thumbnail = canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    paint_gesture(bounds, &points, Trace::Mini(color), window)
+                },
+            )
+            .w(px(34.))
+            .h(px(26.));
+            let content = row()
+                .id(("select-gesture", index))
+                .h_full()
+                .flex_1()
+                .min_w_0()
+                .when(!gesture.enabled, |d| d.opacity(0.55))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::SelectGesture(index), window, cx)
+                }))
+                .child(div().w(pattern_width).flex_shrink_0().child(thumbnail))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .pr(px(6.))
+                        .child(label.clone()),
+                )
+                .child(
+                    keycaps(&gesture.keys, selected)
+                        .w(keys_width)
+                        .flex_shrink_0(),
+                );
+            let toggle = Switch::new(("toggle-gesture", index))
+                .small()
+                .color(rgb(TRACK))
+                .accessibility_label(format!("{} · {}", t(lang, S::EnableGesture), label))
+                .checked(gesture.enabled)
+                .on_change(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::ToggleGesture(index), window, cx)
+                }));
             rows = rows.child(
-                div()
-                    .id(("gesture", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(46.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .rounded(px(9.))
+                row()
+                    .h(px(if compact { 46. } else { 54. }))
+                    .flex_shrink_0()
+                    .px(padding)
                     .border_1()
-                    .border_color(rgb(if selected { 0xc9e0d3 } else { BORDER }))
-                    .bg(rgb(if selected { SELECTED } else { 0xffffff }))
-                    .hover(|style| style.bg(rgb(0xedf5f0)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(Action::SelectGesture(index), window, cx)
-                    }))
-                    .child(
-                        div()
-                            .w(px(47.))
-                            .h(px(28.))
-                            .rounded(px(6.))
-                            .bg(rgb(if selected { 0xd5e9dc } else { SOFT }))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(rgb(ACCENT))
-                            .text_size(px(17.))
-                            .child(gesture.pattern.chars().map(arrow).collect::<String>()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
+                    .border_color(rgb(WHITE))
+                    .when(selected, |d| {
+                        d.bg(rgb(SELECTED))
+                            .rounded(px(9.))
+                            .border_color(rgb(0xd9d3ff))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(
-                                gesture
-                                    .label
-                                    .clone()
-                                    .unwrap_or_else(|| t(lang, S::Unnamed).into()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(10.))
-                            .px(px(6.))
-                            .py(px(3.))
-                            .rounded(px(5.))
-                            .bg(rgb(if selected { 0xf1f7f3 } else { SOFT }))
-                            .text_color(rgb(MUTED))
-                            .child(shortcut(&gesture.keys)),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(10.))
-                            .text_color(rgb(if gesture.enabled { ACCENT } else { MUTED }))
-                            .child(t(
-                                lang,
-                                if gesture.enabled {
-                                    S::Enabled
-                                } else {
-                                    S::Paused
-                                },
-                            )),
-                    ),
+                            .text_color(rgb(ACCENT))
+                    })
+                    .when(!selected, |d| d.hover(|s| s.bg(rgb(SOFT))))
+                    .when(!selected && state.gesture != index + 1, |d| {
+                        d.border_0().border_b_1().border_color(rgb(BORDER))
+                    })
+                    .child(content)
+                    .child(row().w(toggle_width).justify_center().child(toggle)),
             );
         }
-        let list = div()
+        div()
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(14.))
-                            .child(t(lang, S::Gestures)),
-                    )
-                    .child(
-                        div()
-                            .rounded(px(5.))
-                            .bg(rgb(SELECTED))
-                            .text_color(rgb(ACCENT))
-                            .text_size(px(10.))
-                            .px(px(6.))
-                            .py(px(2.))
-                            .child(group.gestures.len().to_string()),
-                    )
-                    .child(div().flex_1())
-                    .child(self.button(
-                        "add-gesture",
-                        t(lang, S::AddGesture),
-                        Action::AddGesture,
-                        false,
-                        cx,
-                    )),
-            )
-            .child(rows);
-        let mut workspace = div().flex_1().min_h_0().flex().gap(px(16.)).child(list);
-        if state.current_gesture().is_some() {
-            workspace = workspace.child(self.inspector(state, cx));
-        }
-        workspace.into_any_element()
+            .child(header)
+            .child(rows)
+            .into_any_element()
     }
 
-    fn inspector(&self, state: &Model, cx: &Context<Self>) -> AnyElement {
+    fn inspector(&self, state: &Model, compact: bool, cx: &Context<Self>) -> AnyElement {
         let lang = state.lang();
         let gesture = state.current_gesture().unwrap();
         let preview =
@@ -1187,37 +1121,44 @@ impl Preferences {
                     .gap(px(9.))
                     .child(self.gesture_canvas(&gesture.pattern, false, cx))
                     .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(rgb(MUTED))
-                            .text_center()
-                            .child(direction_words(lang, &gesture.pattern)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(self.button(
-                                "draw-gesture",
-                                t(lang, S::DrawPattern),
-                                Action::Draw,
-                                false,
-                                cx,
-                            ))
-                            .child(self.button(
-                                "edit-directions",
-                                t(
-                                    lang,
-                                    if state.directions {
-                                        S::Done
-                                    } else {
-                                        S::DragDirection
-                                    },
-                                ),
-                                Action::Directions,
-                                false,
-                                cx,
-                            )),
+                        row()
+                            .gap(px(10.))
+                            .child(
+                                Button::new("draw-gesture")
+                                    .flex_1()
+                                    .icon(icon(IconName::Pencil, 16.))
+                                    .label(t(
+                                        lang,
+                                        if gesture.pattern.is_empty() {
+                                            S::DrawPattern
+                                        } else {
+                                            S::Redraw
+                                        },
+                                    ))
+                                    .h(px(35.))
+                                    .text_size(px(13.))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(Action::Draw, window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("edit-directions")
+                                    .flex_1()
+                                    .icon(icon(IconName::Compass, 16.))
+                                    .label(t(
+                                        lang,
+                                        if state.directions {
+                                            S::Done
+                                        } else {
+                                            S::DragDirection
+                                        },
+                                    ))
+                                    .h(px(35.))
+                                    .text_size(px(13.))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.dispatch(Action::Directions, window, cx)
+                                    })),
+                            ),
                     );
                 if state.directions {
                     let mut pad = div().flex().flex_col().gap(px(4.));
@@ -1271,106 +1212,126 @@ impl Preferences {
                 }
                 editor.into_any_element()
             };
+        let shortcut = if self.editing_keys {
+            Input::new(&self.keys_input)
+                .appearance(false)
+                .w_full()
+                .into_any_element()
+        } else {
+            row()
+                .id("edit-keys")
+                .cursor_text()
+                .h_full()
+                .w_full()
+                .child(keycaps(&gesture.keys, false))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.editing_keys = true;
+                    this.keys_input.read(cx).focus_handle(cx).focus(window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let record = Button::new("record-keys")
+            .ghost()
+            .compact()
+            .label(t(
+                lang,
+                if state.recording {
+                    S::PressKeys
+                } else {
+                    S::Record
+                },
+            ))
+            .text_color(rgb(ACCENT))
+            .text_size(px(12.))
+            .on_click(cx.listener(|this, _, window, cx| this.dispatch(Action::Record, window, cx)));
+        let title = row()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t(lang, S::GestureDetails)),
+            )
+            .when(!state.drawing && !gesture.pattern.is_empty(), |d| {
+                d.child(
+                    Button::new("replay")
+                        .ghost()
+                        .size(px(30.))
+                        .icon(icon(IconName::Play, 16.))
+                        .tooltip(t(lang, S::Replay))
+                        .accessibility_label(t(lang, S::Replay))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.replay = Some(Instant::now());
+                            cx.notify();
+                        })),
+                )
+            });
         div()
             .id("inspector-scroll")
-            .w(px(298.))
+            .w(px(if compact { 280. } else { 334. }))
             .flex_shrink_0()
             .h_full()
+            .border_l_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(PANEL))
             .overflow_y_scroll()
             .child(
-                card()
-                    .p(px(15.))
+                div()
                     .flex()
                     .flex_col()
-                    .gap(px(13.))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(caption(t(lang, S::GestureDetails)))
-                            .child(
-                                div()
-                                    .px(px(6.))
-                                    .py(px(2.))
-                                    .bg(rgb(SOFT))
-                                    .rounded(px(5.))
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .child(gesture.pattern.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(
-                                gesture
-                                    .label
-                                    .clone()
-                                    .unwrap_or_else(|| t(lang, S::Unnamed).into()),
-                            ),
-                    )
+                    .gap(px(19.))
+                    .py(px(25.))
+                    .px(px(if compact { 14. } else { 22. }))
+                    .child(title)
                     .child(preview)
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(7.))
-                            .child(caption(t(lang, S::Shortcut)))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        div().flex_1().min_w_0().child(
-                                            Input::new(&self.keys_input)
-                                                .h(px(34.))
-                                                .disabled(state.recording),
-                                        ),
-                                    )
-                                    .child(self.button(
-                                        "record-keys",
-                                        t(
-                                            lang,
-                                            if state.recording {
-                                                S::PressKeys
-                                            } else {
-                                                S::Record
-                                            },
-                                        ),
-                                        Action::Record,
-                                        state.recording,
-                                        cx,
-                                    )),
-                            ),
+                            .gap(px(8.))
+                            .mt(px(5.))
+                            .child(field_label(t(lang, S::Description)))
+                            .child(Input::new(&self.label_input).large().text_size(px(14.))),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(7.))
-                            .child(caption(t(lang, S::Description)))
-                            .child(Input::new(&self.label_input).h(px(34.))),
+                            .gap(px(8.))
+                            .child(field_label(t(lang, S::Shortcut)))
+                            .child(
+                                row()
+                                    .h(px(40.))
+                                    .pl(px(10.))
+                                    .pr(px(4.))
+                                    .bg(rgb(WHITE))
+                                    .border_1()
+                                    .border_color(rgb(if state.recording || self.editing_keys {
+                                        PRIMARY
+                                    } else {
+                                        OUTLINE
+                                    }))
+                                    .rounded(px(7.))
+                                    .child(div().flex_1().min_w_0().h_full().child(shortcut))
+                                    .child(record),
+                            ),
                     )
-                    .child(divider())
-                    .child(self.toggle(
-                        "enable-gesture",
-                        t(lang, S::EnableGesture),
-                        t(lang, S::GestureOnly),
-                        gesture.enabled,
-                        Action::ToggleGesture,
-                        cx,
-                    ))
-                    .child(divider())
-                    .child(self.button(
-                        "remove-gesture",
-                        t(lang, S::RemoveGesture),
-                        Action::RemoveGesture,
-                        false,
-                        cx,
-                    )),
+                    .child(divider().mt(px(6.)))
+                    .child(
+                        row().child(
+                            Button::new("remove-gesture")
+                                .ghost()
+                                .compact()
+                                .icon(icon(IconName::Trash, 16.))
+                                .text_color(rgb(MUTED))
+                                .label(t(lang, S::RemoveGesture))
+                                .text_size(px(13.))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dispatch(Action::RemoveGesture, window, cx)
+                                })),
+                        ),
+                    ),
             )
             .into_any_element()
     }
@@ -1402,22 +1363,23 @@ impl Preferences {
             .overflow_y_scroll()
             .child(
                 div()
-                    .max_w(px(760.))
+                    .p(px(24.))
                     .flex()
                     .flex_col()
-                    .gap(px(17.))
+                    .gap(px(14.))
                     .child(
-                        div()
-                            .text_size(px(30.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t(lang, S::AppSettings)),
+                        row()
+                            .justify_between()
+                            .child(heading(t(lang, S::AppSettings)))
+                            .child(caption(format!("ArcGlyph v{}", env!("CARGO_PKG_VERSION")))),
                     )
                     .child(
                         card()
-                            .p(px(18.))
+                            .px(px(18.))
+                            .py(px(13.))
                             .flex()
                             .flex_col()
-                            .gap(px(15.))
+                            .gap(px(10.))
                             .child(section(t(lang, S::GestureRecognition)))
                             .child(self.toggle(
                                 "global-toggle",
@@ -1430,10 +1392,11 @@ impl Preferences {
                     )
                     .child(
                         card()
-                            .p(px(18.))
+                            .px(px(18.))
+                            .py(px(13.))
                             .flex()
                             .flex_col()
-                            .gap(px(15.))
+                            .gap(px(10.))
                             .child(section(t(lang, S::StartupAndTray)))
                             .child(login)
                             .child(divider())
@@ -1448,10 +1411,11 @@ impl Preferences {
                     )
                     .child(
                         card()
-                            .p(px(18.))
+                            .px(px(18.))
+                            .py(px(13.))
                             .flex()
                             .flex_col()
-                            .gap(px(13.))
+                            .gap(px(10.))
                             .child(section(t(lang, S::InterfaceAndConfig)))
                             .child(
                                 div()
@@ -1472,12 +1436,16 @@ impl Preferences {
                                     )),
                             )
                             .child(divider())
-                            .child(caption(t(lang, S::ConfigFile)))
                             .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(rgb(MUTED))
-                                    .child(config::path().display().to_string()),
+                                row()
+                                    .justify_between()
+                                    .gap(px(16.))
+                                    .child(t(lang, S::ConfigFile))
+                                    .child(
+                                        caption(config::path().display().to_string())
+                                            .min_w_0()
+                                            .truncate(),
+                                    ),
                             ),
                     )
                     .child(
@@ -1506,27 +1474,56 @@ impl Preferences {
         } else {
             pattern_points(pattern)
         };
+        let progress = self
+            .replay
+            .map_or(1., |start| (start.elapsed().as_secs_f32() / 0.65).min(1.));
+        let trace = if drawing {
+            Trace::Drawing
+        } else {
+            Trace::Preview(progress)
+        };
         let bounds_cell = self.drawing_bounds.clone();
         let visual = canvas(
             move |bounds, _, _| {
                 bounds_cell.set(bounds);
             },
-            move |bounds, (), window, _| paint_gesture(bounds, &path, drawing, window),
+            move |bounds, (), window, _| paint_gesture(bounds, &path, trace, window),
         )
         .size_full();
         let area = div()
             .id("gesture-canvas")
             .relative()
-            .h(px(if drawing { 166. } else { 108. }))
+            .h(px(206.))
+            .flex_shrink_0()
             .w_full()
             .rounded(px(9.))
             .border_1()
             .border_color(rgb(BORDER))
-            .bg(rgb(SOFT))
+            .bg(rgb(GRID))
             .overflow_hidden()
             .child(visual);
         if !drawing {
-            return area.into_any_element();
+            let lang = self.model.borrow().lang();
+            return area
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(13.))
+                        .left(px(8.))
+                        .right(px(8.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .truncate()
+                                .bg(rgb(GRID))
+                                .text_color(rgb(SUB))
+                                .text_size(px(12.))
+                                .px(px(7.))
+                                .child(direction_words(lang, pattern)),
+                        ),
+                )
+                .into_any_element();
         }
         area.cursor_crosshair()
             .on_mouse_down(
@@ -1581,50 +1578,18 @@ impl Preferences {
 }
 
 impl Render for Preferences {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.model.borrow().clone();
         let lang = state.lang();
-        let mut main = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .p(px(22.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(MUTED))
-                            .child(t(
-                                lang,
-                                if state.page == Page::Groups {
-                                    S::GestureGroups
-                                } else {
-                                    S::AppSettings
-                                },
-                            )),
-                    )
-                    .child(div().size(px(5.)).rounded_full().bg(rgb(if state.dirty {
-                        0xb77b38
-                    } else {
-                        ACCENT
-                    })))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTED))
-                            .child(t(lang, if state.dirty { S::Unsaved } else { S::Synced })),
-                    )
-                    .child(self.button("save", t(lang, S::Save), Action::Save, true, cx)),
-            );
+        let compact = window.viewport_size().width < px(1000.);
+        if let Some(start) = self.replay {
+            if start.elapsed() < Duration::from_millis(650) {
+                window.request_animation_frame();
+            } else {
+                self.replay = None;
+            }
+        }
+        let mut main = div().flex_1().min_w_0().h_full().flex().flex_col();
         if !self.permissions {
             main = main.child(
                 div()
@@ -1673,7 +1638,7 @@ impl Render for Preferences {
             );
         }
         main = main.child(match state.page {
-            Page::Groups => self.group_page(&state, cx),
+            Page::Groups => self.group_page(&state, compact, cx),
             Page::Settings => self.settings(&state, cx),
         });
         let mut content = div()
@@ -1681,13 +1646,13 @@ impl Render for Preferences {
             .flex_1()
             .min_h_0()
             .flex()
-            .child(self.sidebar(&state, cx))
-            .child(main);
+            .child(self.sidebar(&state, compact, cx))
+            .child(main.child(self.footer(&state, compact, cx)));
         if let Some(message) = &self.toast {
             content = content.child(
                 div()
                     .absolute()
-                    .bottom(px(18.))
+                    .bottom(px(70.))
                     .left_0()
                     .right_0()
                     .flex()
@@ -1706,28 +1671,195 @@ impl Render for Preferences {
                     ),
             );
         }
-        let titlebar = TitleBar::new().bg(rgb(0xf0f5f2)).child(
-            div()
-                .flex_1()
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(MUTED))
-                .child("ArcGlyph"),
-        );
-
+        let active = state.cfg.enabled && self.permissions;
+        let status = if !self.permissions {
+            S::PermTitle
+        } else if active {
+            S::Running
+        } else {
+            S::Paused
+        };
+        let mark = div()
+            .size(px(30.))
+            .rounded(px(9.))
+            .bg(gradient(135., 0xa498ff, 0x6549ed))
+            .child(
+                Icon::empty()
+                    .data(LOGO)
+                    .with_size(px(30.))
+                    .text_color(rgb(WHITE)),
+            );
+        let titlebar = TitleBar::new()
+            .bg(rgb(0xfafafd))
+            .h(px(56.))
+            .border_color(rgb(BORDER))
+            .child(
+                row().pl(px(8.)).gap(px(10.)).child(mark).child(
+                    div()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::BOLD)
+                        .child("ArcGlyph"),
+                ),
+            )
+            .child(
+                row()
+                    .id("global-state")
+                    .mr(px(18.))
+                    .gap(px(9.))
+                    .text_size(px(13.))
+                    .text_color(rgb(SUB))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(ACCENT)))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dispatch(Action::Settings, window, cx)
+                    }))
+                    .child(div().size(px(8.)).rounded_full().bg(rgb(if active {
+                        0x27bf90
+                    } else {
+                        MUTED
+                    })))
+                    .child(t(lang, status)),
+            );
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BACKGROUND))
+            .bg(rgb(WHITE))
             .text_color(rgb(INK))
             .font_family("Noto Sans CJK SC")
-            .text_size(px(13.))
+            .text_size(px(14.))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::key_down))
             .child(titlebar)
             .child(content)
     }
+}
+
+impl Preferences {
+    fn footer(&self, state: &Model, compact: bool, cx: &Context<Self>) -> AnyElement {
+        let lang = state.lang();
+        row()
+            .flex_shrink_0()
+            .h(px(62.))
+            .px(px(24.))
+            .gap(px(15.))
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .text_color(rgb(MUTED))
+            .text_size(px(13.))
+            .child(row().flex_1().min_w_0().gap(px(9.)).when(
+                !compact && state.page == Page::Groups,
+                |d| {
+                    d.child(icon(IconName::Mouse, 16.))
+                        .child(div().truncate().child(t(lang, S::Usage)))
+                },
+            ))
+            .child(t(lang, if state.dirty { S::Unsaved } else { S::Synced }))
+            .child(
+                Button::new("save")
+                    .primary()
+                    .h(px(35.))
+                    .px(px(18.))
+                    .icon(icon(IconName::Check, 16.))
+                    .text_size(px(13.))
+                    .label(t(lang, S::Save))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.dispatch(Action::Save, window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn row() -> gpui::Div {
+    div().flex().items_center()
+}
+
+fn heading(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_size(px(24.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+fn field_label(text: &'static str) -> gpui::Div {
+    div()
+        .text_size(px(13.))
+        .text_color(rgb(SUB))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text)
+}
+
+fn icon(name: IconName, size: f32) -> Icon {
+    Icon::new(name).with_size(px(size))
+}
+
+fn nav_item(selected: bool) -> gpui::Div {
+    row()
+        .h(px(42.))
+        .flex_shrink_0()
+        .gap(px(12.))
+        .px(px(13.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_color(rgb(if selected { ACCENT } else { SUB }))
+        .when(selected, |d| {
+            d.bg(rgb(SELECTED)).font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!selected, |d| d.hover(|s| s.bg(rgb(BORDER))))
+}
+
+fn group_icon(group: &GroupCfg) -> IconName {
+    if group.apps.is_empty() {
+        return IconName::Globe;
+    }
+    let ids = group.apps.join(" ").to_ascii_lowercase();
+    let has = |names: &[&str]| names.iter().any(|name| ids.contains(name));
+    if has(&["chrome", "chromium", "firefox", "edge", "brave", "vivaldi"]) {
+        IconName::AppWindow
+    } else if has(&["dolphin", "nautilus", "thunar", "nemo"]) {
+        IconName::Folder
+    } else if has(&[
+        "terminal",
+        "konsole",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "ghostty",
+    ]) {
+        IconName::Terminal
+    } else if has(&["mpv", "vlc", "haruna"]) {
+        IconName::CirclePlay
+    } else {
+        IconName::Layers
+    }
+}
+
+fn keycaps(keys: &[String], selected: bool) -> gpui::Div {
+    let mut caps = row().gap(px(4.)).min_w_0().overflow_hidden();
+    for key in keys.iter().map(|key| key_name(key)) {
+        caps = caps.child(
+            div()
+                .px(px(5.))
+                .min_w(px(22.))
+                .h(px(23.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(if selected { ACCENT } else { SUB }))
+                .rounded(px(5.))
+                .bg(rgb(if selected { 0xe6e2ff } else { SOFT }))
+                .border_1()
+                .border_color(rgb(if selected { 0xd4cdff } else { OUTLINE }))
+                .child(key.to_owned()),
+        );
+    }
+    caps
 }
 
 fn card() -> gpui::Div {
@@ -1744,7 +1876,7 @@ fn divider() -> gpui::Div {
 
 fn caption(text: impl Into<SharedString>) -> gpui::Div {
     div()
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(rgb(MUTED))
         .child(text.into())
 }
@@ -1774,41 +1906,42 @@ fn direction_words(lang: Lang, pattern: &str) -> String {
     pattern
         .chars()
         .map(|direction| {
-            t(
-                lang,
-                match direction {
-                    '1' => S::DirDownLeft,
-                    '2' => S::DirDown,
-                    '3' => S::DirDownRight,
-                    '4' => S::DirLeft,
-                    '6' => S::DirRight,
-                    '7' => S::DirUpLeft,
-                    '8' => S::DirUp,
-                    _ => S::DirUpRight,
-                },
+            format!(
+                "{}  {}",
+                arrow(direction),
+                t(
+                    lang,
+                    match direction {
+                        '1' => S::DirDownLeft,
+                        '2' => S::DirDown,
+                        '3' => S::DirDownRight,
+                        '4' => S::DirLeft,
+                        '6' => S::DirRight,
+                        '7' => S::DirUpLeft,
+                        '8' => S::DirUp,
+                        _ => S::DirUpRight,
+                    },
+                )
             )
         })
         .collect::<Vec<_>>()
         .join(" · ")
 }
 
-fn shortcut(keys: &[String]) -> String {
-    keys.iter()
-        .map(|key| match key.as_str() {
-            "LEFTCTRL" | "RIGHTCTRL" => "Ctrl",
-            "LEFTSHIFT" | "RIGHTSHIFT" => "Shift",
-            "LEFTALT" | "RIGHTALT" => "Alt",
-            "LEFTMETA" | "RIGHTMETA" => "Super",
-            "LEFT" => "←",
-            "RIGHT" => "→",
-            "UP" => "↑",
-            "DOWN" => "↓",
-            "HOME" => "Home",
-            "END" => "End",
-            other => other,
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+fn key_name(key: &str) -> &str {
+    match key {
+        "LEFTCTRL" | "RIGHTCTRL" => "Ctrl",
+        "LEFTSHIFT" | "RIGHTSHIFT" => "Shift",
+        "LEFTALT" | "RIGHTALT" => "Alt",
+        "LEFTMETA" | "RIGHTMETA" => "Super",
+        "LEFT" => "←",
+        "RIGHT" => "→",
+        "UP" => "↑",
+        "DOWN" => "↓",
+        "HOME" => "Home",
+        "END" => "End",
+        other => other,
+    }
 }
 
 fn evdev_key(key: &str) -> Option<String> {
@@ -1873,23 +2006,39 @@ fn pattern_points(pattern: &str) -> Vec<Point<Pixels>> {
     points
 }
 
+fn gradient(angle: f32, start: u32, end: u32) -> gpui::Background {
+    gpui::linear_gradient(
+        angle,
+        gpui::linear_color_stop(rgb(start), 0.),
+        gpui::linear_color_stop(rgb(end), 1.),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Trace {
+    Mini(u32),
+    Preview(f32),
+    Drawing,
+}
+
 fn paint_gesture(
     bounds: Bounds<Pixels>,
     points: &[Point<Pixels>],
-    drawing: bool,
+    trace: Trace,
     window: &mut Window,
 ) {
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
-    for x in (12..width as usize).step_by(14) {
-        for y in (12..height as usize).step_by(14) {
-            window.paint_quad(fill(
-                Bounds::new(
-                    bounds.origin + point(px(x as f32), px(y as f32)),
-                    size(px(1.), px(1.)),
-                ),
-                rgb(0xd4e1d9),
-            ));
+    let mini = matches!(trace, Trace::Mini(_));
+    let drawing = matches!(trace, Trace::Drawing);
+    if !mini {
+        for x in (0..width as usize / 16).map(|x| x as f32 * 16. + width % 16. / 2. + 8.) {
+            for y in (0..height as usize / 16).map(|y| y as f32 * 16. + height % 16. / 2. + 8.) {
+                window.paint_quad(fill(
+                    Bounds::new(bounds.origin + point(px(x), px(y)), size(px(1.5), px(1.5))),
+                    rgb(0xdedef0),
+                ));
+            }
         }
     }
     if points.len() < 2 {
@@ -1897,51 +2046,91 @@ fn paint_gesture(
     }
     let mut points = points.to_vec();
     if !drawing {
-        let min_x = points
-            .iter()
-            .map(|p| f32::from(p.x))
-            .fold(f32::INFINITY, f32::min);
-        let max_x = points
-            .iter()
-            .map(|p| f32::from(p.x))
-            .fold(f32::NEG_INFINITY, f32::max);
-        let min_y = points
-            .iter()
-            .map(|p| f32::from(p.y))
-            .fold(f32::INFINITY, f32::min);
-        let max_y = points
-            .iter()
-            .map(|p| f32::from(p.y))
-            .fold(f32::NEG_INFINITY, f32::max);
-        let scale = 43_f32
-            .min((width - 36.) / (max_x - min_x).max(1.))
-            .min((height - 30.) / (max_y - min_y).max(1.));
+        let mut min = points[0];
+        let mut max = points[0];
+        for p in &points {
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+        }
+        let (w, h) = if mini { (23., 16.) } else { (164., 96.) };
+        let scale = (w / f32::from(max.x - min.x)).min(h / f32::from(max.y - min.y));
+        let center = point(
+            px(width / 2.),
+            px(height / 2. - if mini { 0. } else { 10. }),
+        );
         for p in &mut points {
-            p.x = px(width / 2. + (f32::from(p.x) - (min_x + max_x) / 2.) * scale);
-            p.y = px(height / 2. + (f32::from(p.y) - (min_y + max_y) / 2.) * scale);
+            *p = center + (*p - (min + max) * 0.5) * scale;
+        }
+        // Offset the return leg of a reversal so neither direction hides the other.
+        if points.len() == 3 && points[0] == points[2] {
+            let delta = points[1] - points[0];
+            let offset = point(-delta.y, delta.x) * 0.14;
+            points[0] -= offset;
+            points[2] += offset;
+            points.insert(2, points[1] + offset);
+            points[1] -= offset;
+        }
+        if let Trace::Preview(progress) = trace {
+            if progress < 1. {
+                let position = progress * (points.len() - 1) as f32;
+                let i = position.floor() as usize;
+                points[i + 1] = points[i] + (points[i + 1] - points[i]) * position.fract();
+                points.truncate(i + 2);
+            }
         }
     }
-    let mut builder = PathBuilder::stroke(px(if drawing { 3. } else { 2.5 }));
+    let mut builder =
+        PathBuilder::fill().with_style(gpui::PathStyle::Stroke(gpui::StrokeOptions {
+            line_width: if mini { 1.9 } else { 4.5 },
+            line_join: gpui::LineJoin::Round,
+            line_cap: gpui::LineCap::Round,
+            ..Default::default()
+        }));
     builder.move_to(bounds.origin + points[0]);
-    for point in &points[1..] {
-        builder.line_to(bounds.origin + *point);
+    for p in &points[1..] {
+        builder.line_to(bounds.origin + *p);
     }
     if !drawing {
         let end = points[points.len() - 1];
-        let previous = points[points.len() - 2];
-        let angle = f32::from(end.y - previous.y).atan2(f32::from(end.x - previous.x));
-        for offset in [-0.65, 0.65] {
+        let delta = end - points[points.len() - 2];
+        let angle = f32::from(delta.y).atan2(f32::from(delta.x));
+        let length = if mini { 5.5 } else { 19. };
+        let angle_offset = std::f32::consts::FRAC_PI_4;
+        for offset in [-angle_offset, angle_offset] {
             builder.move_to(bounds.origin + end);
             builder.line_to(
                 bounds.origin + end
                     - point(
-                        px((angle + offset).cos() * 8.),
-                        px((angle + offset).sin() * 8.),
+                        px((angle + offset).cos() * length),
+                        px((angle + offset).sin() * length),
                     ),
             );
         }
     }
     if let Ok(path) = builder.build() {
-        window.paint_path(path, rgb(ACCENT));
+        match trace {
+            Trace::Mini(color) => window.paint_path(path, rgb(color)),
+            _ => window.paint_path(path, gradient(90., 0x60bbff, 0xab80ff)),
+        }
+    }
+    let mut dot = |r: f32, color| {
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    bounds.origin + points[0] - point(px(r), px(r)),
+                    size(px(r * 2.), px(r * 2.)),
+                ),
+                rgb(color),
+            )
+            .corner_radii(px(r)),
+        )
+    };
+    if let Trace::Mini(color) = trace {
+        dot(1.9, color);
+    } else if !drawing {
+        dot(8., 0x60bbff);
+        dot(4., GRID);
     }
 }

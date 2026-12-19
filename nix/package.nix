@@ -1,11 +1,12 @@
 {
   lib,
   rustPlatform,
+  rustPackages_1_100 ? null,
   stdenv,
   stdenvNoCC,
   fetchurl,
   autoPatchelfHook,
-  # The v0.8.0 release uses GLIBC_2.43 from the Ubuntu build runner.
+  # The prebuilt executable requires GLIBC_2.43.
   fromSource ?
     stdenv.hostPlatform.system != "x86_64-linux"
     || !stdenv.hostPlatform.isGnu
@@ -49,7 +50,7 @@ let
       ];
     };
 
-    cargoHash = "sha256-mHBbebpz0GM/yGMpaHCnVm9sy4RgBeIkPSaw8swH+2w=";
+    cargoHash = "sha256-tfv6+rHhJ5Q8yXlgrZ+DqA9PE8/d6nVAZiPmrSdfbjo=";
 
     nativeBuildInputs = [
       makeWrapper
@@ -81,10 +82,13 @@ let
       runHook postInstall
     '';
   };
-  build = if fromSource then rustPlatform.buildRustPackage else stdenvNoCC.mkDerivation;
+  # The release tag precedes the commit that pins its binary and checksum.
+  useSource = fromSource || source.version != binary.version;
+  platform = rustPackages_1_100.rustPlatform or rustPlatform;
+  build = if useSource then platform.buildRustPackage else stdenvNoCC.mkDerivation;
 in
 build (
-  (if fromSource then source else binary)
+  (if useSource then source else binary)
   // {
     pname = "arcglyph";
     postInstall = ''
@@ -108,7 +112,8 @@ build (
           ]
         }" \
         --set-default ARCGLYPH_AUTOSTART_EXEC "$out/bin/arcglyph" \
-        --set ARCGLYPH_FONT "${noto-fonts-cjk-sans-static}/share/fonts/opentype/noto-cjk/NotoSansCJK-Regular.ttc"
+        --set ARCGLYPH_FONT "${noto-fonts-cjk-sans-static}/share/fonts/opentype/noto-cjk/NotoSansCJK-Regular.ttc" \
+        --set ARCGLYPH_FONT_BOLD "${noto-fonts-cjk-sans-static}/share/fonts/opentype/noto-cjk/NotoSansCJK-Bold.ttc"
     '';
 
     meta = {
