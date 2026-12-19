@@ -1,6 +1,6 @@
 [package]
 name = "arcglyph"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 rust-version = "1.100"
 description = "Elegant right-click mouse-gesture daemon for Wayland (KDE Plasma & GNOME)"
@@ -52,5 +52,6 @@ assets = [
     ["target/release/arcglyph", "usr/bin/", "755"],
     ["packaging/arcglyph.desktop", "usr/share/applications/", "644"],
     ["packaging/60-arcglyph-uinput.rules", "usr/lib/udev/rules.d/", "644"],
+    ["packaging/libinput/80-arcglyph.lua", "usr/lib/libinput/plugins/", "644"],
     ["README.md", "usr/share/doc/arcglyph/README.md", "644"],
 ]

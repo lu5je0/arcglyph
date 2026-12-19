@@ -49,6 +49,15 @@ impl Helper {
         Ok(None)
     }
 
+    pub fn trail_prepare(&self) -> Result<()> {
+        // The old Shell module may still be loaded until the next login.
+        let result: Result<(), dbus::Error> = self.proxy().method_call(IFACE, "TrailPrepare", ());
+        match result {
+            Err(e) if e.name() == Some("org.freedesktop.DBus.Error.UnknownMethod") => Ok(()),
+            result => result.context("TrailPrepare"),
+        }
+    }
+
     pub fn trail_start(&self) -> Result<()> {
         let _: () = self
             .proxy()

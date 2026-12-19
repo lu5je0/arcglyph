@@ -32,6 +32,7 @@ use std::{
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 pub enum Cmd {
+    Prepare,
     Start,
     Move(i32, i32),
     Finish,
@@ -80,20 +81,23 @@ impl Overlay {
         let handle = thread::Builder::new()
             .name("arcglyph-overlay".into())
             .spawn(move || {
-                let mut helper: Option<crate::gnome::Helper> = None;
+                // Establish the bus connection before the first press.
+                use crate::gnome::Helper;
+                let mut helper = Helper::connect().ok();
                 let mut warned = false;
                 while let Ok(cmd) = rx.recv() {
-                    if helper.is_none() {
-                        helper = crate::gnome::Helper::connect().ok();
-                    }
-                    let Some(h) = helper.as_ref() else { continue };
-                    let res = match cmd {
-                        Cmd::Start => h.trail_start(),
-                        Cmd::Finish => h.trail_end(),
-                        Cmd::Move(_, _) => Ok(()),
+                    let call = match cmd {
+                        Cmd::Prepare => Helper::trail_prepare,
+                        Cmd::Start => Helper::trail_start,
+                        Cmd::Finish => Helper::trail_end,
+                        Cmd::Move(_, _) => continue,
                         Cmd::Quit => break,
                     };
-                    match res {
+                    if helper.is_none() {
+                        helper = Helper::connect().ok();
+                    }
+                    let Some(h) = helper.as_ref() else { continue };
+                    match call(h) {
                         Ok(()) => warned = false,
                         Err(e) => {
                             if !warned {
@@ -102,6 +106,9 @@ impl Overlay {
                             }
                         }
                     }
+                }
+                if let Some(h) = helper {
+                    let _ = h.trail_end();
                 }
             })?;
         Ok(Overlay {
@@ -112,9 +119,12 @@ impl Overlay {
     }
 
     pub fn send(&self, cmd: Cmd) {
-        // Only the layer-shell renderer (with a wakeup pipe) needs deltas.
-        // GNOME samples the pointer itself, so don't wake its thread on motion.
-        if self.wakeup.is_none() && matches!(cmd, Cmd::Move(..)) {
+        // Only GNOME can sample the pointer before showing a surface.
+        // Keep motion off its queue, even with high polling rate mice.
+        if matches!(
+            (&self.wakeup, &cmd),
+            (None, Cmd::Move(..)) | (Some(_), Cmd::Prepare)
+        ) {
             return;
         }
         let _ = self.tx.send(cmd);
@@ -210,9 +220,14 @@ fn run(rx: mpsc::Receiver<Cmd>, wakeup: OwnedFd) -> Result<()> {
         let mut quit = false;
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
+                Cmd::Prepare => continue,
                 Cmd::Start => state.start(),
                 Cmd::Move(dx, dy) => state.push(dx, dy),
-                Cmd::Finish => state.finish(),
+                Cmd::Finish => {
+                    if state.active {
+                        state.finish();
+                    }
+                }
                 Cmd::Quit => {
                     quit = true;
                     break;
@@ -639,11 +654,13 @@ mod tests {
     fn gnome_only_queues_trail_boundaries() {
         let (tx, rx) = mpsc::channel();
         let overlay = Overlay { tx, handle: None, wakeup: None };
+        overlay.send(Cmd::Prepare);
         overlay.send(Cmd::Start);
         for _ in 0..8000 {
             overlay.send(Cmd::Move(1, 2));
         }
         overlay.send(Cmd::Finish);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Prepare)));
         assert!(matches!(rx.try_recv(), Ok(Cmd::Start)));
         assert!(matches!(rx.try_recv(), Ok(Cmd::Finish)));
         assert!(rx.try_recv().is_err());
@@ -654,6 +671,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (_reader, writer) = nix::unistd::pipe().unwrap();
         let overlay = Overlay { tx, handle: None, wakeup: Some(writer) };
+        overlay.send(Cmd::Prepare);
         overlay.send(Cmd::Move(2, -1));
         assert!(matches!(rx.try_recv(), Ok(Cmd::Move(2, -1))));
     }

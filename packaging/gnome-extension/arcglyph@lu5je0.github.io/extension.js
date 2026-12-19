@@ -12,6 +12,7 @@ const IFACE = `
       <arg type="b" direction="out" name="fullscreen"/>
       <arg type="b" direction="out" name="cursor_inside"/>
     </method>
+    <method name="TrailPrepare"/>
     <method name="TrailStart"/>
     <method name="TrailEnd"/>
   </interface>
@@ -23,6 +24,7 @@ const POLL_MS = 10;
 
 export default class ArcglyphHelperExtension extends Extension {
     enable() {
+        this._origin = null;
         this._trail = null;
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
@@ -56,7 +58,15 @@ export default class ArcglyphHelperExtension extends Extension {
         return [appId, fullscreen, inside];
     }
 
+    // Capture the press in logical stage coordinates. A plain click never
+    // needs a DrawingArea, a timer or a repaint.
+    TrailPrepare() {
+        const [x, y] = global.get_pointer();
+        this._origin = [x, y];
+    }
+
     TrailStart() {
+        const origin = this._origin;
         this.TrailEnd();
 
         const area = new St.DrawingArea({reactive: false});
@@ -66,9 +76,9 @@ export default class ArcglyphHelperExtension extends Extension {
         // above everything, including fullscreen-adjacent chrome
         Main.layoutManager.uiGroup.set_child_above_sibling(area, null);
 
-        const trail = {area, points: [], timeoutId: 0, repaintId: 0};
+        const trail = {area, points: origin ? [origin] : [], timeoutId: 0, repaintId: 0};
         trail.repaintId = area.connect('repaint', a => this._repaint(a, trail.points));
-        trail.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
+        const sample = () => {
             const [x, y] = global.get_pointer();
             const pts = trail.points;
             const last = pts.length > 0 ? pts[pts.length - 1] : null;
@@ -77,11 +87,14 @@ export default class ArcglyphHelperExtension extends Extension {
                 trail.area.queue_repaint();
             }
             return GLib.SOURCE_CONTINUE;
-        });
+        };
+        sample();
+        trail.timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, sample);
         this._trail = trail;
     }
 
     TrailEnd() {
+        this._origin = null;
         const trail = this._trail;
         if (!trail)
             return;

@@ -30,9 +30,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libdbus-1-dev libudev-dev libwayland-dev libfontconfig1-dev libfreetype6-dev \
-            libx11-dev libxcb1-dev libxkbcommon-x11-dev libxkbcommon-dev pkg-config
+            libx11-dev libxcb1-dev libxkbcommon-x11-dev libxkbcommon-dev pkg-config lua5.4
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release --locked
+      - run: lua5.4 tests/libinput.lua
       - run: cargo build --release --locked
       - name: Build .deb package
         run: |
@@ -41,7 +42,7 @@ jobs:
       - name: Collect artifacts
         run: |
           mkdir -p dist
-          cp target/release/arcglyph target/debian/*.deb dist/
+          cp target/release/arcglyph target/debian/*.deb packaging/libinput/80-arcglyph.lua dist/
       - uses: actions/upload-artifact@v6
         with:
           name: arcglyph-linux
@@ -63,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(arcglyph *.deb)
+          files=(arcglyph *.deb 80-arcglyph.lua)
           sha256sum "${files[@]}" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes "${files[@]}" SHA256SUMS

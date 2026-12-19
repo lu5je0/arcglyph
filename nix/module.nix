@@ -34,6 +34,8 @@ in
     lib.mkMerge [
       {
         environment.systemPackages = [ cfg.package ];
+        environment.etc."libinput/plugins/80-arcglyph.lua".source =
+          "${cfg.package}/lib/libinput/plugins/80-arcglyph.lua";
         hardware.uinput.enable = true;
 
         users.users = lib.genAttrs cfg.users (_: {

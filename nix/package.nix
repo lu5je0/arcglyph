@@ -46,11 +46,12 @@ let
         ../src
         ../packaging/arcglyph.desktop
         ../packaging/60-arcglyph-uinput.rules
+        ../packaging/libinput
         ../packaging/gnome-extension
       ];
     };
 
-    cargoHash = "sha256-8eS51BTTkDUKARId9cMcRQUN+bfUVqLFCla61IUTKeI=";
+    cargoHash = "sha256-q0qFaaRmPbpDBFybKLytBPvVnc5Vzu6O8Y4QrLS2CaQ=";
 
     nativeBuildInputs = [
       makeWrapper
@@ -68,6 +69,7 @@ let
     installCheckPhase = ''
       XDG_DATA_HOME="$TMPDIR/data" "$out/bin/arcglyph" --install-gnome-extension
       test -s "$TMPDIR/data/gnome-shell/extensions/arcglyph@lu5je0.github.io/extension.js"
+      test -s "$out/lib/libinput/plugins/80-arcglyph.lua"
     '';
     dontUnpack = true;
     dontBuild = true;
@@ -98,6 +100,8 @@ build (
         --replace-fail "Exec=/usr/bin/arcglyph" "Exec=$out/bin/arcglyph"
       install -Dm644 ${../packaging/60-arcglyph-uinput.rules} \
         "$out/lib/udev/rules.d/60-arcglyph-uinput.rules"
+      install -Dm644 ${../packaging/libinput/80-arcglyph.lua} \
+        "$out/lib/libinput/plugins/80-arcglyph.lua"
     '';
 
     postFixup = ''

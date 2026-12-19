@@ -24,7 +24,8 @@ pointers such as keyd and recognized game controller interfaces are skipped.
 
 ## Quick start
 
-Run `arcglyph` if you already have it installed. To build from this repository,
+ArcGlyph needs a Wayland compositor that loads [libinput Lua plugins](https://wayland.freedesktop.org/libinput/doc/latest/lua-plugins.html).
+Check plugin support in your compositor before installing. To build from this repository,
 install Rust 1.100 or newer and your distribution's development packages for
 D-Bus, Wayland, libxkbcommon (including X11 support), X11/XCB, Fontconfig,
 FreeType, and udev, along with `pkg-config`. The preferences interface
@@ -35,7 +36,7 @@ cargo build --release --locked
 ./setup-perms.sh
 ```
 
-The permissions script configures access to the input devices and `/dev/uinput`.
+The setup script installs the libinput filter and configures access to the input devices and `/dev/uinput`.
 Sign out and back in so the new group membership takes effect, then run
 `./target/release/arcglyph` as your regular user.
 
@@ -77,14 +78,32 @@ Include the module and grant device access to your login account:
 ]
 ```
 
-The module installs ArcGlyph, enables `uinput`, and adds the listed users to
+The module installs ArcGlyph and its libinput filter, enables `uinput`, and adds the listed users to
 the `input` and `uinput` groups. Sign out and back in after rebuilding to apply
 group membership. With `programs.arcglyph.autostart` enabled, the module starts
 ArcGlyph for those users at Wayland login. ArcGlyph removes its older generated
 login entry when the system service takes over. When the module leaves login
 startup unmanaged, use **Start at login** in ArcGlyph to configure it.
 
-### GNOME setup
+### Mouse input on GNOME and KDE Plasma
+
+Run `arcglyph` without any input mode flags. ArcGlyph observes physical mice
+without grabbing them. The desktop handles motion, scrolling and other buttons
+directly. The [libinput filter](packaging/libinput/80-arcglyph.lua) suppresses
+only the physical right button while a matching relay is connected. ArcGlyph
+replays ordinary right clicks through the relay. When ArcGlyph exits, the
+filter lets the original right button through again.
+
+The NixOS module, Debian package and setup script install the filter. For a
+standalone binary or Nix profile, install the matching release's
+`80-arcglyph.lua` in `/etc/libinput/plugins/`. Sign out and back in after
+installing or updating the filter. If the compositor does not load it, native
+right clicks still work but context menus can open during gestures.
+
+Mice with identical bus, vendor, product and name share a filter identity.
+Run `lua5.4 tests/libinput.lua` to test the filter without accessing input devices.
+
+### GNOME Shell extension
 
 Enable the bundled **Arcglyph Helper** extension so ArcGlyph can identify windows
 and draw gesture trails on GNOME. Use `./target/release/arcglyph` in place of
