@@ -6,11 +6,11 @@
   stdenvNoCC,
   fetchurl,
   autoPatchelfHook,
-  # The prebuilt executable requires GLIBC_2.43.
+  # The prebuilt executable requires GLIBC_2.39.
   fromSource ?
     stdenv.hostPlatform.system != "x86_64-linux"
     || !stdenv.hostPlatform.isGnu
-    || lib.versionOlder stdenv.cc.libc.version "2.43",
+    || lib.versionOlder stdenv.cc.libc.version "2.39",
   pkg-config,
   makeWrapper,
   dbus,
@@ -50,7 +50,7 @@ let
       ];
     };
 
-    cargoHash = "sha256-tfv6+rHhJ5Q8yXlgrZ+DqA9PE8/d6nVAZiPmrSdfbjo=";
+    cargoHash = "sha256-8eS51BTTkDUKARId9cMcRQUN+bfUVqLFCla61IUTKeI=";
 
     nativeBuildInputs = [
       makeWrapper
@@ -59,10 +59,10 @@ let
     buildInputs = libraries;
   };
   binary = {
-    version = "0.8.0";
+    version = "0.9.0";
     src = fetchurl {
       url = "https://github.com/lu5je0/arcglyph/releases/download/v${binary.version}/arcglyph";
-      hash = "sha256-qqRSYDn4m/B+stFrNO5YHPuizbipZWPbS1d4HV1LIok=";
+      hash = "sha256-tq24YqofUaroZ9k5OEaJo93j8K9oY38ghozreqBbBkw=";
     };
     doInstallCheck = true;
     installCheckPhase = ''
