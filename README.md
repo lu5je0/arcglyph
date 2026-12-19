@@ -6,6 +6,10 @@ Use gestures across applications or set up app-specific bindings.
 Hold the **right mouse button**, draw a gesture, then release. ArcGlyph shows
 the trail as you draw and sends the matching shortcut to the focused app.
 
+ArcGlyph detects physical mice at startup and when they reconnect. You can
+unplug the last mouse and connect another without restarting ArcGlyph. Virtual
+pointers such as keyd and recognized game controller interfaces are skipped.
+
 ![ArcGlyph preferences showing browser gestures and the New tab gesture editor](assets/screenshots/gesture-groups.png)
 
 [简体中文界面](assets/screenshots/gesture-groups-zh.png) · [Set up a gesture](#set-up-a-gesture)

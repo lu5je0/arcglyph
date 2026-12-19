@@ -112,6 +112,11 @@ impl Overlay {
     }
 
     pub fn send(&self, cmd: Cmd) {
+        // Only the layer-shell renderer (with a wakeup pipe) needs deltas.
+        // GNOME samples the pointer itself, so don't wake its thread on motion.
+        if self.wakeup.is_none() && matches!(cmd, Cmd::Move(..)) {
+            return;
+        }
         let _ = self.tx.send(cmd);
         if let Some(w) = &self.wakeup {
             let _ = nix::unistd::write(w, &[1u8]);
@@ -624,4 +629,32 @@ fn build_smooth_path(points: &[(f32, f32)]) -> Option<tiny_skia::Path> {
     let last = points[points.len() - 1];
     pb.line_to(last.0, last.1);
     pb.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gnome_only_queues_trail_boundaries() {
+        let (tx, rx) = mpsc::channel();
+        let overlay = Overlay { tx, handle: None, wakeup: None };
+        overlay.send(Cmd::Start);
+        for _ in 0..8000 {
+            overlay.send(Cmd::Move(1, 2));
+        }
+        overlay.send(Cmd::Finish);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Start)));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Finish)));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn layer_shell_receives_motion() {
+        let (tx, rx) = mpsc::channel();
+        let (_reader, writer) = nix::unistd::pipe().unwrap();
+        let overlay = Overlay { tx, handle: None, wakeup: Some(writer) };
+        overlay.send(Cmd::Move(2, -1));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Move(2, -1))));
+    }
 }
