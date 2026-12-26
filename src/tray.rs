@@ -141,7 +141,8 @@ async fn spawn(cfg: &Config, tx: mpsc::Sender<TrayCmd>) -> Option<ksni::Handle<A
         enabled: cfg.enabled,
         lang: cfg.lang,
     };
-    match tray.spawn().await {
+    // At login the desktop's tray watcher may start later. Let ksni register when it appears.
+    match tray.assume_sni_available(true).spawn().await {
         Ok(h) => Some(h),
         Err(e) => {
             eprintln!("tray spawn error: {:#}", e);

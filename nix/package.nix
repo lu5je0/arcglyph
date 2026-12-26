@@ -51,7 +51,7 @@ let
       ];
     };
 
-    cargoHash = "sha256-q0qFaaRmPbpDBFybKLytBPvVnc5Vzu6O8Y4QrLS2CaQ=";
+    cargoHash = "sha256-i+RlRm/L5jXdmX1niES+AaNEIr+/X9tHqxE3QK5HA2Y=";
 
     nativeBuildInputs = [
       makeWrapper
