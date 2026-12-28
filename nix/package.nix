@@ -2,15 +2,13 @@
   lib,
   rustPlatform,
   rustPackages_1_100 ? null,
+  runCommand,
+  writeText,
   stdenv,
   stdenvNoCC,
   fetchurl,
   autoPatchelfHook,
-  # The prebuilt executable requires GLIBC_2.39.
-  fromSource ?
-    stdenv.hostPlatform.system != "x86_64-linux"
-    || !stdenv.hostPlatform.isGnu
-    || lib.versionOlder stdenv.cc.libc.version "2.39",
+  fromSource ? true,
   pkg-config,
   makeWrapper,
   dbus,
@@ -35,8 +33,56 @@ let
     vulkan-loader
   ];
 
-  source = {
-    version = (lib.importTOML ../Cargo.toml).package.version;
+  inherit (lib.importTOML ../Cargo.toml) package;
+  # Only the local package's release number is irrelevant to its dependencies.
+  normalize =
+    builtins.replaceStrings
+      [ "name = \"${package.name}\"\nversion = \"${package.version}\"" ]
+      [ "name = \"${package.name}\"\nversion = \"0.0.0\"" ];
+  manifest = writeText "Cargo.toml" (normalize (builtins.readFile ../Cargo.toml));
+  crates = platform.importCargoLock {
+    lockFileContents = normalize (builtins.readFile ../Cargo.lock);
+  };
+  appCrates = platform.importCargoLock { lockFile = ../Cargo.lock; };
+  common = {
+    nativeBuildInputs = [
+      makeWrapper
+      pkg-config
+    ];
+    buildInputs = libraries;
+    cargoBuildFlags = [ "--locked" ];
+  };
+  dependencies = platform.buildRustPackage (
+    common
+    // {
+      name = "arcglyph-dependencies";
+      cargoDeps = crates;
+      src = runCommand "arcglyph-dependency-source" { } ''
+        mkdir -p "$out/src/bin"
+        cp ${manifest} "$out/Cargo.toml"
+        cp ${crates}/Cargo.lock "$out/Cargo.lock"
+        touch "$out/src/lib.rs"
+        echo 'fn main() {}' > "$out/src/bin/arcglyph.rs"
+      '';
+      doCheck = false;
+      installPhase = ''
+        cargo clean --offline --release --target ${stdenv.hostPlatform.rust.rustcTarget} --package arcglyph
+        test ! -e target/${stdenv.hostPlatform.rust.rustcTarget}/release/arcglyph
+        mv target "$out"
+      '';
+      dontFixup = true;
+    }
+  );
+
+  source = common // {
+    inherit (package) version;
+    cargoDeps = appCrates;
+    passthru = { inherit crates dependencies; };
+    disallowedReferences = [
+      appCrates
+      crates
+      dependencies
+    ];
 
     src = lib.fileset.toSource {
       root = ../.;
@@ -51,13 +97,13 @@ let
       ];
     };
 
-    cargoHash = "sha256-i+RlRm/L5jXdmX1niES+AaNEIr+/X9tHqxE3QK5HA2Y=";
-
-    nativeBuildInputs = [
-      makeWrapper
-      pkg-config
-    ];
-    buildInputs = libraries;
+    preBuild = ''
+      cp -a --reflink=auto "${dependencies}/." target
+      # The Cargo hook copies vendor sources with fresh timestamps.
+      touch target
+      find target -exec touch -h -r target {} +
+      chmod -R u+w target
+    '';
   };
   binary = {
     version = "0.9.2";
@@ -84,13 +130,19 @@ let
       runHook postInstall
     '';
   };
-  # The release tag precedes the commit that pins its binary and checksum.
-  useSource = fromSource || source.version != binary.version;
   platform = rustPackages_1_100.rustPlatform or rustPlatform;
-  build = if useSource then platform.buildRustPackage else stdenvNoCC.mkDerivation;
+  build = if fromSource then platform.buildRustPackage else stdenvNoCC.mkDerivation;
 in
+assert lib.assertMsg (
+  fromSource
+  || (
+    stdenv.hostPlatform.system == "x86_64-linux"
+    && stdenv.hostPlatform.isGnu
+    && lib.versionAtLeast stdenv.cc.libc.version "2.39"
+  )
+) "The ArcGlyph prebuilt binary requires x86_64 Linux and glibc 2.39 or newer.";
 build (
-  (if useSource then source else binary)
+  (if fromSource then source else binary)
   // {
     pname = "arcglyph";
     postInstall = ''

@@ -23,7 +23,12 @@
         {
           inherit arcglyph;
           default = arcglyph;
-          source = arcglyph.override { fromSource = true; };
+          source = arcglyph;
+          arcglyph-crates = arcglyph.crates;
+          arcglyph-deps = arcglyph.dependencies;
+        }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          prebuilt = arcglyph.override { fromSource = false; };
         }
       );
 
